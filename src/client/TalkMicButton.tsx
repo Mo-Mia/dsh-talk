@@ -4,17 +4,36 @@
  * through the host's `talk/transcribe` for the local engines, fill the draft
  * (or send directly when auto-submit is on), and play fresh utterances from
  * the `talk:speech` projection (browser voice locally, cached audio through
- * `talk/audio` for the local engines). Pressing record also interrupts host
- * playback (speak-to-interrupt).
+ * `talk/audio` for the local engines). Pressing record interrupts client and
+ * host playback when speak-to-interrupt is enabled.
  *
  * @module dsh-talk/client/TalkMicButton
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '../projection.ts'
-import { foldMic, initMic, type MicViewModel } from './present.ts'
-import { selectBrowserVoice } from './browserVoice.ts'
+import type { TalkSpeechProjection } from '../projection.ts'
+import {
+  decideCaptureStart,
+  decideSpeechPlayback,
+  foldMic,
+  initMic,
+  matchesHotkey,
+  parseHotkey,
+  type MicViewModel,
+  type SpeechPlaybackBaseline,
+} from './present.ts'
+import {
+  decideBrowserVoicePlayback,
+  initBrowserVoiceWait,
+  remainingBrowserVoiceWait,
+  settleBrowserVoiceWait,
+} from './browserVoice.ts'
+import {
+  clearBrowserTimers,
+  requestBrowserRecorderStop,
+  teardownBrowserMedia,
+} from './browserMedia.ts'
 import { MicIcon, MicSpinnerIcon, MicStopIcon } from './MicIcon.tsx'
 import type { TalkAudio, TalkInterruptResult, TalkStatus, TalkTranscript } from '../wire.ts'
 
@@ -136,24 +155,108 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
   const chunksRef = useRef<Blob[]>([])
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const audioUrlRef = useRef<string | null>(null)
+  const cancelVoiceWaitRef = useRef<(() => void) | null>(null)
+  const captureGenerationRef = useRef(0)
+  const playbackGenerationRef = useRef(0)
+  const mountedRef = useRef(true)
   const startedRef = useRef<number>(0)
   const micRef = useRef(mic)
   micRef.current = mic
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  const settingsPromiseRef = useRef<Promise<TalkStatus> | null>(null)
+
+  const clearCaptureTimers = (): void => {
+    clearBrowserTimers({
+      interval: timerRef.current,
+      timeout: silenceTimerRef.current,
+    }, {
+      clearInterval: timer => clearInterval(timer),
+      clearTimeout: timer => clearTimeout(timer),
+    })
+    timerRef.current = null
+    silenceTimerRef.current = null
+  }
+
+  const releaseAudio = (player: HTMLAudioElement, url: string): void => {
+    if (audioUrlRef.current !== url) return
+    if (audioRef.current === player) audioRef.current = null
+    audioUrlRef.current = null
+    URL.revokeObjectURL(url)
+  }
+
+  const cancelClientPlayback = (): void => {
+    playbackGenerationRef.current += 1
+    teardownBrowserMedia({
+      recognition: null,
+      recorder: null,
+      audio: audioRef.current,
+      audioUrl: audioUrlRef.current,
+      cancelVoiceWait: cancelVoiceWaitRef.current,
+    }, {
+      cancelSpeech: () => {
+        if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
+      },
+      revokeObjectUrl: url => URL.revokeObjectURL(url),
+    })
+    audioRef.current = null
+    audioUrlRef.current = null
+    cancelVoiceWaitRef.current = null
+  }
+
+  const teardownComponent = (): void => {
+    captureGenerationRef.current += 1
+    playbackGenerationRef.current += 1
+    clearCaptureTimers()
+    teardownBrowserMedia({
+      recognition: recognitionRef.current,
+      recorder: recorderRef.current,
+      audio: audioRef.current,
+      audioUrl: audioUrlRef.current,
+      cancelVoiceWait: cancelVoiceWaitRef.current,
+    }, {
+      cancelSpeech: () => {
+        if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel()
+      },
+      revokeObjectUrl: url => URL.revokeObjectURL(url),
+    })
+    recognitionRef.current = null
+    recorderRef.current = null
+    chunksRef.current = []
+    audioRef.current = null
+    audioUrlRef.current = null
+    cancelVoiceWaitRef.current = null
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      teardownComponent()
+    }
+    // Every session identity owns a separate set of browser media resources.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionIdProp])
 
   // One-shot settings snapshot (cap, engines, auto-submit, hotkey).
   useEffect(() => {
     let cancelled = false
-    void status().then(snapshot => {
+    const request = status()
+    settingsPromiseRef.current = request
+    void request.then(snapshot => {
       if (!cancelled) setSettings(snapshot)
     }).catch(() => {})
     return () => {
       cancelled = true
+      if (settingsPromiseRef.current === request) settingsPromiseRef.current = null
     }
   }, [status])
 
   const finishWithText = (text: string): void => {
+    if (!mountedRef.current) return
     const trimmed = text.trim()
     setMic(foldMic(micRef.current, trimmed === '' ? { kind: 'failed', message: 'empty transcription' } : { kind: 'transcribed', text: trimmed }))
     if (trimmed === '') return
@@ -165,28 +268,23 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
   }
 
   const stopRecognition = (): void => {
+    if (silenceTimerRef.current !== null) {
+      clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = null
+    }
     recognitionRef.current?.stop()
-    recognitionRef.current = null
   }
 
   const stopRecorder = (): void => {
     const recorder = recorderRef.current
-    recorderRef.current = null
-    if (recorder !== null && recorder.state !== 'inactive') {
-      try {
-        recorder.stop()
-      } catch {
-        // The recorder already stopped; the dataavailable handler finished us.
-      }
-    }
+    if (recorder === null) return
+    const awaitingStop = requestBrowserRecorderStop(recorder)
+    if (!awaitingStop && recorderRef.current === recorder) recorderRef.current = null
   }
 
   const stop = (): void => {
     setRecording(false)
-    if (timerRef.current !== null) {
-      clearInterval(timerRef.current)
-      timerRef.current = null
-    }
+    clearCaptureTimers()
     if (recognitionRef.current !== null) stopRecognition()
     else stopRecorder()
     setMic(foldMic(micRef.current, { kind: 'stopped' }))
@@ -195,8 +293,11 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
   const start = async (): Promise<void> => {
     const snapshot = settingsRef.current
     if (snapshot === undefined || snapshot.record.enabled !== true) return
-    // Speak-to-interrupt: starting to talk stops host playback.
-    if (snapshot.interrupt) void interrupt()
+    const captureGeneration = ++captureGenerationRef.current
+    // Speak-to-interrupt stops both client and host playback when enabled.
+    const captureStart = decideCaptureStart(snapshot.interrupt)
+    if (captureStart.cancelClientPlayback) cancelClientPlayback()
+    if (captureStart.interruptHostPlayback) void interrupt()
     const recognition = webRecognition()
     if (recognition !== undefined) {
       // An 'auto' language must not assign the empty string: Chrome handles
@@ -219,27 +320,23 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
       // one-shot mode would have — without dropping anything already spoken.
       // The timer re-arms on every result; firing calls stop(), whose onend
       // performs the single final write.
-      // The field rides talk/status; an older host build omits it, so fall
-      // back here instead of arming a zero-delay timer.
-      const silenceFinaliseMs = (snapshot as { stt?: { silenceFinaliseMs?: number } }).stt?.silenceFinaliseMs ?? 4000
-      let silenceTimer: ReturnType<typeof setTimeout> | null = null
       const clearSilence = (): void => {
-        if (silenceTimer !== null) {
-          clearTimeout(silenceTimer)
-          silenceTimer = null
+        if (silenceTimerRef.current !== null) {
+          clearTimeout(silenceTimerRef.current)
+          silenceTimerRef.current = null
         }
       }
       const armSilence = (): void => {
         clearSilence()
-        silenceTimer = setTimeout(() => {
-          silenceTimer = null
-          if (recognitionRef.current !== recognition) return
+        silenceTimerRef.current = setTimeout(() => {
+          silenceTimerRef.current = null
+          if (!mountedRef.current || captureGenerationRef.current !== captureGeneration || recognitionRef.current !== recognition) return
           try {
             recognition.stop()
           } catch {
             // The recognizer already ended; onend handled finalisation.
           }
-        }, silenceFinaliseMs)
+        }, snapshot.stt.silenceFinaliseMs)
       }
       armSilence()
       // Web Speech re-reports the whole results collection on every event, so
@@ -255,18 +352,21 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
         return parts.join(' ')
       }
       recognition.onresult = (event) => {
+        if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
         lastFull = buildTranscript(event)
         armSilence()
         if (lastFull !== '') writeDraft(lastFull)
       }
       recognition.onend = () => {
         clearSilence()
+        if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
         recognitionRef.current = null
         setRecording(false)
         if (!recognitionFailed) finishWithText(lastFull)
       }
       recognition.onerror = (event) => {
         clearSilence()
+        if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
         recognitionFailed = true
         recognitionRef.current = null
         setRecording(false)
@@ -277,7 +377,7 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
       try {
         recognition.start()
       } catch {
-        recognitionRef.current = null
+        if (recognitionRef.current === recognition) recognitionRef.current = null
         setMic(foldMic(micRef.current, { kind: 'failed', message: 'web speech recognition unavailable' }))
         return
       }
@@ -294,7 +394,12 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
+      if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
       setMic(foldMic(micRef.current, { kind: 'failed', message: 'microphone permission denied' }))
+      return
+    }
+    if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) {
+      stream.getTracks().forEach(track => track.stop())
       return
     }
     let recorder: MediaRecorder
@@ -307,30 +412,38 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
     }
     chunksRef.current = []
     recorder.ondataavailable = (event) => {
+      if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
       if (event.data.size > 0) chunksRef.current.push(event.data)
     }
     recorder.onstop = () => {
       stream.getTracks().forEach(track => track.stop())
+      if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
+      if (recorderRef.current === recorder) recorderRef.current = null
       const blob = new Blob(chunksRef.current, { type: mime })
       chunksRef.current = []
-      void blob.arrayBuffer().then(buffer => {
+      void (async () => {
+        const buffer = await blob.arrayBuffer()
+        if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
         let binary = ''
         const bytes = new Uint8Array(buffer)
         for (let index = 0; index < bytes.length; index += 0x8000) {
           binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
         }
-        return btoa(binary)
-      }).then(base64 => transcribe(base64))
-        .then(transcript => finishWithText(transcript.text))
-        .catch(() => {
+        const transcript = await transcribe(btoa(binary))
+        if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
+        finishWithText(transcript.text)
+      })().catch(() => {
+        if (mountedRef.current && captureGenerationRef.current === captureGeneration) {
           setMic(foldMic(micRef.current, { kind: 'failed', message: 'transcription failed' }))
-        })
+        }
+      })
     }
     recorderRef.current = recorder
     try {
       recorder.start()
     } catch {
       recorderRef.current = null
+      stream.getTracks().forEach(track => track.stop())
       setMic(foldMic(micRef.current, { kind: 'failed', message: 'microphone capture failed' }))
       return
     }
@@ -338,9 +451,10 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
     setMic(foldMic(micRef.current, { kind: 'press', maxSeconds: snapshot.record.maxSeconds }))
     setRecording(true)
     timerRef.current = setInterval(() => {
+      if (!mountedRef.current || captureGenerationRef.current !== captureGeneration) return
       const elapsed = Math.ceil((Date.now() - startedRef.current) / 1000)
-      setMic(foldMic(micRef.current, { kind: 'tick', elapsedSec: elapsed, maxSeconds: settingsRef.current?.record.maxSeconds ?? 60 }))
-      if (elapsed >= (settingsRef.current?.record.maxSeconds ?? 60)) stop()
+      setMic(foldMic(micRef.current, { kind: 'tick', elapsedSec: elapsed, maxSeconds: snapshot.record.maxSeconds }))
+      if (elapsed >= snapshot.record.maxSeconds) stop()
     }, 500)
   }
 
@@ -348,8 +462,13 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
   useEffect(() => {
     const hotkey = settings?.record.hotkey
     if (hotkey === null || hotkey === undefined || hotkey === '') return
+    const chord = parseHotkey(hotkey)
+    if (chord === null) {
+      console.warn(`[dsh-talk] invalid record.hotkey chord: ${JSON.stringify(hotkey)}`)
+      return
+    }
     const listener = (event: KeyboardEvent): void => {
-      if (event.altKey && event.key.toLowerCase() === hotkey.toLowerCase().slice('alt+'.length)) {
+      if (matchesHotkey(chord, event)) {
         event.preventDefault()
         if (recording) stop()
         else void start()
@@ -364,36 +483,120 @@ export function TalkMicButton(props: TalkMicProps): ReactNode {
 
   // Playback: fresh utterances from the talk:speech projection.
   const speech = useProjection('talk:speech')
-  const playedRef = useRef<string | null>(null)
+  const playbackBaselineRef = useRef<SpeechPlaybackBaseline | null>(null)
   useEffect(() => {
-    if (speech === null || speech === undefined || speech.utteranceId === playedRef.current) return
-    playedRef.current = speech.utteranceId
+    const decision = decideSpeechPlayback(playbackBaselineRef.current, speech, sessionIdProp)
+    playbackBaselineRef.current = decision.nextBaseline
+    if (!decision.shouldSpeak || speech === null || speech === undefined) return
+
+    cancelClientPlayback()
+    const playbackGeneration = playbackGenerationRef.current
+    const cleanup = (): void => {
+      if (playbackGenerationRef.current === playbackGeneration) cancelClientPlayback()
+    }
     if (speech.engine === 'browser') {
       if (typeof speechSynthesis !== 'undefined') {
-        const utterance = new SpeechSynthesisUtterance(speech.text)
-        // Named voice when configured or overridden per call; an unmatched or
-        // unset name keeps the platform default. Rate/pitch ride the event.
-        const voice = selectBrowserVoice(speechSynthesis.getVoices(), speech.voice)
-        if (voice !== undefined) utterance.voice = voice
-        if (speech.rate !== undefined) utterance.rate = speech.rate
-        if (speech.pitch !== undefined) utterance.pitch = speech.pitch
-        speechSynthesis.speak(utterance)
+        const projected = speech as TalkSpeechProjection
+        void (async () => {
+          let voiceDecision = decideBrowserVoicePlayback(
+            speechSynthesis.getVoices(),
+            projected.voice,
+            false,
+            settingsRef.current?.tts.browser.voiceLoadTimeoutMs,
+          )
+          if (voiceDecision.kind === 'await-settings') {
+            const settingsTimeoutMs = voiceDecision.timeoutMs
+            const settingsWaitStartedAt = Date.now()
+            let snapshot = settingsRef.current
+            if (snapshot === undefined && settingsPromiseRef.current !== null) {
+              const request = settingsPromiseRef.current
+              snapshot = await new Promise<TalkStatus | undefined>((resolve) => {
+                let waitState = initBrowserVoiceWait()
+                let timer: ReturnType<typeof setTimeout> | null = null
+                const settle = (value: TalkStatus | undefined): void => {
+                  const decision = settleBrowserVoiceWait(waitState)
+                  waitState = decision.nextState
+                  if (!decision.shouldResolve) return
+                  if (timer !== null) clearTimeout(timer)
+                  if (cancelVoiceWaitRef.current === cancel) cancelVoiceWaitRef.current = null
+                  resolve(value)
+                }
+                const cancel = (): void => settle(undefined)
+                cancelVoiceWaitRef.current = cancel
+                timer = setTimeout(() => settle(undefined), settingsTimeoutMs)
+                void request.then(value => settle(value), () => settle(undefined))
+              })
+            }
+            if (!mountedRef.current || playbackGenerationRef.current !== playbackGeneration) return
+            const configuredTimeoutMs = snapshot?.tts.browser.voiceLoadTimeoutMs
+            const remainingTimeoutMs = configuredTimeoutMs === undefined
+              ? undefined
+              : remainingBrowserVoiceWait(configuredTimeoutMs, Date.now() - settingsWaitStartedAt)
+            voiceDecision = decideBrowserVoicePlayback(
+              speechSynthesis.getVoices(),
+              projected.voice,
+              snapshot === undefined || remainingTimeoutMs === 0,
+              remainingTimeoutMs,
+            )
+          }
+          if (voiceDecision.kind === 'wait') {
+            const timeoutMs = voiceDecision.timeoutMs
+            await new Promise<void>((resolve) => {
+              let waitState = initBrowserVoiceWait()
+              let timer: ReturnType<typeof setTimeout> | null = null
+              const onVoicesChanged = (): void => {
+                if (speechSynthesis.getVoices().length > 0) settle()
+              }
+              const cancel = (): void => settle()
+              const settle = (): void => {
+                const decision = settleBrowserVoiceWait(waitState)
+                waitState = decision.nextState
+                if (!decision.shouldResolve) return
+                if (timer !== null) clearTimeout(timer)
+                speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged)
+                if (cancelVoiceWaitRef.current === cancel) cancelVoiceWaitRef.current = null
+                resolve()
+              }
+              cancelVoiceWaitRef.current = cancel
+              speechSynthesis.addEventListener('voiceschanged', onVoicesChanged)
+              timer = setTimeout(settle, timeoutMs)
+              onVoicesChanged()
+            })
+            voiceDecision = decideBrowserVoicePlayback(
+              speechSynthesis.getVoices(),
+              projected.voice,
+              true,
+              timeoutMs,
+            )
+          }
+          if (!mountedRef.current || playbackGenerationRef.current !== playbackGeneration || voiceDecision.kind !== 'speak') return
+          const utterance = new SpeechSynthesisUtterance(projected.text)
+          if (voiceDecision.voice !== undefined) utterance.voice = voiceDecision.voice
+          if (projected.rate !== undefined) utterance.rate = projected.rate
+          if (projected.pitch !== undefined) utterance.pitch = projected.pitch
+          speechSynthesis.speak(utterance)
+        })()
       } else {
         console.warn('[dsh-talk] speechSynthesis unavailable')
       }
-      return
+      return cleanup
     }
     void audio(speech.utteranceId).then(entry => {
-      if (entry === null) return
+      if (entry === null || !mountedRef.current || playbackGenerationRef.current !== playbackGeneration) return
       const binary = atob(entry.data)
       const bytes = new Uint8Array(binary.length)
       for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
       const url = URL.createObjectURL(new Blob([bytes], { type: entry.mime }))
       const player = new Audio(url)
-      void player.play()
-      player.addEventListener('ended', () => URL.revokeObjectURL(url))
+      audioRef.current = player
+      audioUrlRef.current = url
+      player.onended = () => releaseAudio(player, url)
+      player.onerror = () => releaseAudio(player, url)
+      void player.play().catch(() => releaseAudio(player, url))
     }).catch(() => {})
-  }, [speech, audio])
+    return cleanup
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speech, audio, sessionIdProp])
 
   const disabled = settings === undefined || settings.record.enabled !== true
   const transcribing = recording && mic.phase === 'transcribing'

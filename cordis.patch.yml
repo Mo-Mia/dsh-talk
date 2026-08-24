@@ -10,7 +10,7 @@
         record:
           # Show the mic button and allow recording.
           enabled: true
-          # Optional toggle hotkey such as "alt+r"; unset = click only.
+          # Optional exact chord: a bare key or alt/ctrl/shift/meta modifiers plus a base key (cmd = meta).
           hotkey: null
           # Recording cap in seconds (1..600).
           maxSeconds: 60
@@ -55,6 +55,8 @@
           browser:
             # Preferred SpeechSynthesis voice name; unset = platform default.
             voiceName: ''
+            # First-utterance wait for the asynchronously populated browser voice list (100..15000 ms).
+            voiceLoadTimeoutMs: 1500
             # SpeechSynthesis rate 0.1..10.
             rate: 1
             # SpeechSynthesis pitch 0..2.

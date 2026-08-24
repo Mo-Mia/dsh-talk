@@ -7,17 +7,24 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { Config, resolveConfig, MAX_RECORD_SECONDS } from '../src/config.ts'
+import {
+  Config,
+  DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+  MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+  MAX_RECORD_SECONDS,
+  resolveConfig,
+} from '../src/config.ts'
 
 describe('Config schema', () => {
   it('fills every leaf default on an empty input', () => {
-    const normalized = Config({}) as { record: { enabled: boolean }; stt: { engine: string; language: string; interim: boolean }; tts: { engine: string; rate: number }; announce: { enabled: boolean; messages: { turnEnd: string } } }
+    const normalized = Config({}) as { record: { enabled: boolean }; stt: { engine: string; language: string; interim: boolean }; tts: { engine: string; rate: number; browser: { voiceLoadTimeoutMs: number } }; announce: { enabled: boolean; messages: { turnEnd: string } } }
     expect(normalized.record.enabled).toBe(true)
     expect(normalized.stt.engine).toBe('auto')
     expect(normalized.stt.language).toBe('auto')
     expect(normalized.stt.interim).toBe(true)
     expect(normalized.tts.engine).toBe('auto')
     expect(normalized.tts.rate).toBe(0)
+    expect(normalized.tts.browser.voiceLoadTimeoutMs).toBe(DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS)
     expect(normalized.announce.enabled).toBe(true)
     expect(normalized.announce.messages.turnEnd).toBe('Turn complete.')
   })
@@ -33,6 +40,11 @@ describe('Config schema', () => {
     expect(() => Config({ record: { maxSeconds: MAX_RECORD_SECONDS + 1 } })).toThrow()
   })
 
+  it('rejects an unbounded browser voice-list wait', () => {
+    expect(() => Config({ tts: { browser: { voiceLoadTimeoutMs: MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS + 1 } } })).toThrow()
+    expect(() => resolveConfig({ tts: { browser: { voiceLoadTimeoutMs: 0 } } })).toThrow(/voiceLoadTimeoutMs/u)
+  })
+
   it('rejects an unknown STT engine', () => {
     expect(() => Config({ stt: { engine: 'watson' as 'web' } })).toThrow()
   })
@@ -41,6 +53,10 @@ describe('Config schema', () => {
 describe('resolveConfig', () => {
   it('re-validates bounds for a programmatic mount', () => {
     expect(() => resolveConfig({ maxSpeakChars: 0 })).toThrow(/maxSpeakChars/u)
+  })
+
+  it('rejects a malformed hotkey chord at the explicit resolve step', () => {
+    expect(() => resolveConfig({ record: { hotkey: 'option+r' } })).toThrow(/record.hotkey/u)
   })
 
   it('fails loud when funasr is selected without an endpoint', () => {

@@ -43,6 +43,8 @@ export interface TalkStatus {
     browser: {
       /** Preferred browser voice name; null = platform default. */
       voiceName: string | null
+      /** Bounded first-utterance wait for the asynchronous voice list in ms. */
+      voiceLoadTimeoutMs: number
       /** SpeechSynthesis rate. */
       rate: number
       /** SpeechSynthesis pitch. */
@@ -88,6 +90,7 @@ export const TALK_STATUS_SCHEMA = z.object({
     edgeTtsVoice: z.string(),
     browser: z.object({
       voiceName: z.string().nullable(),
+      voiceLoadTimeoutMs: z.number().min(100).max(15_000),
       rate: z.number().min(0.1).max(10),
       pitch: z.number().min(0).max(2),
     }),

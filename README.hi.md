@@ -73,7 +73,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 | कुंजी | डिफ़ॉल्ट | अर्थ |
 |---|---|---|
 | `record.enabled` | `true` | कंपोज़र माइक बटन दिखाएँ |
-| `record.hotkey` | *(कोई नहीं)* | वैकल्पिक टॉगल हॉटकी, जैसे `"alt+r"` |
+| `record.hotkey` | *(कोई नहीं)* | वैकल्पिक सटीक कॉर्ड: अकेली कुंजी या `alt` / `ctrl` / `shift` / `meta` मॉडिफ़ायर के साथ आधार कुंजी; `cmd`, `meta` का उपनाम है |
 | `record.maxSeconds` | `60` | रिकॉर्डिंग सीमा सेकंड में (1..600) |
 | `record.autoSubmit` | `false` | ट्रांसक्रिप्शन को उपयोगकर्ता संदेश के रूप में सबमिट करें (false = ड्राफ्ट भरें) |
 | `stt.engine` | `auto` | `auto` / `web` / `funasr` / `whisper`; auto पहले कॉन्फ़िगर किया स्थानीय इंजन, फिर Web Speech |
@@ -85,6 +85,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 | `tts.engine` | `auto` | `auto` / `browser` / `edge-tts` / `piper`; auto पहले piper, फिर edge-tts, फिर ब्राउज़र वॉइस |
 | `tts.rate` | `0` | edge-tts/piper के लिए गति ऑफ़सेट प्रतिशत में (-50..50) |
 | `tts.fallbackToBrowser` | `true` | स्थानीय इंजन विफल होने पर ब्राउज़र वॉइस पर गिरें |
+| `tts.browser.voiceLoadTimeoutMs` | `1500` | ब्राउज़र की असिंक्रोनस वॉइस सूची भरने के लिए पहली आवाज़ की सीमित प्रतीक्षा (100..15000 ms) |
 | `tts.piper.modelPath` | *(कोई नहीं)* | piper वॉइस मॉडल; `piper` इंजन के लिए आवश्यक |
 | `announce.enabled` | `true` | घोषणाओं का मास्टर स्विच |
 | `announce.onTurnEnd` / `onApproval` / `onError` | `true` | कौन से इवेंट बोले जाएँ |
@@ -113,6 +114,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 - **मॉडल-दृश्य ⟺ लॉग्ड** — मॉडल केवल speak टूल का कैननिकल मान देखता है; हर उच्चारण सत्र लॉग से पुनर्निर्माण योग्य है।
 - **स्वीकृति घोषणाएँ कभी ब्लॉक नहीं करतीं** — `approval/request` लिसनर हमेशा `next()` बुलाता है।
 - **सैनिटाइज़्ड आउटपुट** — क्रेडेंशियल और अस्थायी ऑडियो पथ लॉग या डिस्प्ले तक नहीं पहुँचते।
+- **केवल लाइव प्लेबैक** — सत्र खोलने, बदलने या रीफ़्रेश करने पर मौजूदा वॉइस क्रम बिना बजाए आधार बनता है; केवल बाद के क्रम बोले जाते हैं। अनमाउंट पर वॉइस रद्द होती है, माइक्रोफ़ोन छूटता है और कैश्ड-ऑडियो URL रद्द होते हैं।
 - **होस्ट संगतता** — स्थायी speech events DSH की एक session-log सुविधा (ignorable log-only events) पर निर्भर हैं जो अभी किसी भी जारी DSH में उपलब्ध नहीं है, `0.1.0-rc.8` सहित; यह एक development fork में मौजूद है और upstream प्रस्तावित की जा रही है। इसके बिना host प्लगइन चला सकता है, लेकिन speech-event session-reload safety घट जाती है; plugin को reload-safe केवल उसी host पर मानें जिसमें यह सुविधा हो।
 - **Fail loud** — अमान्य इंजन, सीमा से बाहर मान और बिना आवश्यक मॉडल/एंडपॉइंट के इंजन माउंट पर असफल होते हैं।
 
@@ -129,7 +131,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 pnpm install        # node ^22.19 || >=24
 pnpm run typecheck  # tsc: src + tests स्थानीय हार्नेस चेकआउट के विरुद्ध
 pnpm run typecheck:ci  # tsc प्रकाशित 0.1.0-rc.8 प्रकारों के विरुद्ध (बिना paths)
-pnpm test           # vitest: 45 टेस्ट, 7 सुइट
+pnpm test           # vitest: 93 टेस्ट, 12 फ़ाइलें
 pnpm run build      # tsc घोषणाएँ + tsdown बंडल (lib/)
 pnpm run verify:self-contained  # निर्भरता स्पेक registry से हल होती हैं
 pnpm run verify:artifacts       # निर्मित ESM फ़ेस + क्लाइंट ModuleLoader हैंडशेक

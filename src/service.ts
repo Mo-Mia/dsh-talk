@@ -307,6 +307,7 @@ export class TalkService extends TypertRemoteService {
         edgeTtsVoice: this.resolved.edgeTtsVoice,
         browser: {
           voiceName: this.resolved.browserVoiceName,
+          voiceLoadTimeoutMs: this.resolved.browserVoiceLoadTimeoutMs,
           rate: this.resolved.browserRate,
           pitch: this.resolved.browserPitch,
         },

@@ -13,7 +13,7 @@ Standalone DeepSeek Harness plugin repository (`dsh-talk`). Development follows 
 - `src/wire.ts` — the `talk` Remote wire vocabulary with zod v4 codecs + the shared invocation descriptors (host `./typert` manifest and client Remote contribution consume the SAME list).
 - `src/settings-patch.ts` — append-only profile-patch write-back with timestamped backups (settings tab saves).
 - `src/sanitize.ts` — display redaction: sk-* keys, the Authorization bearer header (label preserved), bare Bearer tokens, key=value credentials, JWTs; temp-path and control-character handling. Pattern ORDER is load-bearing: header form before bare form, key-list excludes `authorization`.
-- `src/client/` — browser half: `$mount` the Remote contribution, register the mic button in `conversation.input.left` (id `talk-mic`) and the settings tab (`settings.plugins.tab`, id `talk`); pure presenter (`present.ts`), inline scoped stylesheet (standalone bundles cannot use the in-repo CSS-module pipeline), en/zh dictionaries.
+- `src/client/` — browser half: `$mount` the Remote contribution, register the mic button in `conversation.input.left` (id `talk-mic`) and the settings tab (`settings.plugins.tab`, id `talk`); pure mic/playback/hotkey decisions (`present.ts`), pure browser-voice selection, complete capture/playback teardown, inline scoped stylesheet (standalone bundles cannot use the in-repo CSS-module pipeline), en/zh dictionaries.
 - `tests/` — vitest; real `Context` + `Session`/`ToolRuntime`/`SessionProjectionRegistry` from the `0.1.0-rc.8` peers; the subprocess provider is scripted (a subclass of the REAL `SubprocessRuntime`); browser-only surfaces (MediaRecorder/Web Speech) are feature-detected and covered through the pure presenter/state machine.
 
 ## Hard rules applied here
@@ -23,6 +23,7 @@ Standalone DeepSeek Harness plugin repository (`dsh-talk`). Development follows 
 - **Sanitized everything.** All display/log surfaces pass `sanitizeText`/`redactSecrets`/`displayPath`; credentials, JWTs, and temp audio paths never leak into presentation.
 - **Fail loud.** `resolveConfig` re-validates bounds and cross-field engine requirements; the loader's Schemastery pass validates the schema itself. (Raw `ctx.plugin` mounts in tests swallow async apply rejections — the two documented fail-loud layers are the schema and `resolveConfig`.)
 - **Effect-owning lifecycles.** Every registration (service, tool, projection, listeners) rides the plugin fiber; client registrations ride the client plugin fiber and `$mount` owns the Remote namespace.
+- **Live client media only.** A session's first observed speech projection establishes its sequence baseline without playback; only later sequence values speak. Session changes and unmounts abort capture, cancel playback, release tracks, revoke object URLs, and clear timers.
 - **No hardcoded tunables.** Every knob is a validated `Config` field documented in `cordis.patch.yml` and the five READMEs.
 
 ## Build

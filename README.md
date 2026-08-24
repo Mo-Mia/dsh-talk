@@ -82,7 +82,7 @@ All tunables are Schemastery `Config` fields (changeable from cordis.yml). `cord
 | Key | Default | Meaning |
 |---|---|---|
 | `record.enabled` | `true` | Show the composer mic button |
-| `record.hotkey` | *(none)* | Optional toggle hotkey, e.g. `"alt+r"` |
+| `record.hotkey` | *(none)* | Optional exact chord: a bare key or `alt` / `ctrl` / `shift` / `meta` modifiers plus a base key; `cmd` aliases `meta` |
 | `record.maxSeconds` | `60` | Recording cap in seconds (1..600) |
 | `record.autoSubmit` | `false` | Submit the transcription as a user message (false = fill the draft) |
 | `stt.engine` | `auto` | `auto` / `web` / `funasr` / `whisper`; auto prefers a configured local engine, then Web Speech |
@@ -94,6 +94,7 @@ All tunables are Schemastery `Config` fields (changeable from cordis.yml). `cord
 | `tts.engine` | `auto` | `auto` / `browser` / `edge-tts` / `piper`; auto prefers piper, then edge-tts, then the browser voice |
 | `tts.rate` | `0` | Rate offset in percent (-50..50) for edge-tts/piper |
 | `tts.fallbackToBrowser` | `true` | Fall back to the browser voice when a local engine fails |
+| `tts.browser.voiceLoadTimeoutMs` | `1500` | Bounded first-utterance wait for the browser's asynchronously populated voice list (100..15000 ms) |
 | `tts.piper.modelPath` | *(none)* | piper voice model; required when the engine is `piper` |
 | `announce.enabled` | `true` | Master switch for event announcements |
 | `announce.onTurnEnd` / `onApproval` / `onError` | `true` | Which events are spoken |
@@ -122,6 +123,7 @@ All tunables are Schemastery `Config` fields (changeable from cordis.yml). `cord
 - **Model-visible ⟺ logged** — the model sees only the speak tool's canonical value; every utterance is reconstructable from the session log.
 - **Approval announcements never block** — the `approval/request` listener always calls `next()`.
 - **Sanitized output** — credentials and temp audio paths never reach logs or displays.
+- **Live playback only** — opening, switching to, or refreshing a session seeds its current speech sequence without playing it; only later sequence values speak. Unmount cancels speech, releases the microphone, and revokes cached-audio URLs.
 - **Host compatibility** — durable speech events rely on a DSH session-log feature (ignorable log-only events) that is not yet available in any released DSH, including `0.1.0-rc.8`; it exists in a development fork and is being proposed upstream. Hosts without it can run the plugin, but speech-event session-reload safety regresses; treat the plugin as reload-safe only on a host that includes the feature.
 - **Fail loud** — invalid engines, out-of-range values, and engines configured without their required model/endpoint fail the mount.
 
@@ -138,7 +140,7 @@ All tunables are Schemastery `Config` fields (changeable from cordis.yml). `cord
 pnpm install        # node ^22.19 || >=24
 pnpm run typecheck  # tsc: src + tests against the local harness checkout
 pnpm run typecheck:ci  # tsc against the published 0.1.0-rc.8 types (no paths)
-pnpm test           # vitest: 45 tests, 7 suites
+pnpm test           # vitest: 93 tests, 12 files
 pnpm run build      # tsc declarations + tsdown bundles (lib/)
 pnpm run verify:self-contained  # dependency specs resolve from the registry
 pnpm run verify:artifacts       # built ESM faces + client ModuleLoader handshake

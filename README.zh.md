@@ -82,7 +82,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 | 键 | 默认值 | 含义 |
 |---|---|---|
 | `record.enabled` | `true` | 显示输入框麦克风按钮 |
-| `record.hotkey` | *(无)* | 可选切换快捷键，如 `"alt+r"` |
+| `record.hotkey` | *(无)* | 可选精确组合键：单键，或以 `alt` / `ctrl` / `shift` / `meta` 修饰键加基础键；`cmd` 等同于 `meta` |
 | `record.maxSeconds` | `60` | 录音上限（秒，1..600） |
 | `record.autoSubmit` | `false` | 转写结果直接作为用户消息提交（false = 回填草稿） |
 | `stt.engine` | `auto` | `auto` / `web` / `funasr` / `whisper`；auto 优先已配置的本地引擎，其次 Web Speech |
@@ -94,6 +94,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 | `tts.engine` | `auto` | `auto` / `browser` / `edge-tts` / `piper`；auto 优先 piper，其次 edge-tts，最后浏览器语音 |
 | `tts.rate` | `0` | edge-tts/piper 语速偏移（百分比，-50..50） |
 | `tts.fallbackToBrowser` | `true` | 本地引擎失败时回退浏览器语音 |
+| `tts.browser.voiceLoadTimeoutMs` | `1500` | 首次朗读等待浏览器异步填充语音列表的有界时长（100..15000 毫秒） |
 | `tts.piper.modelPath` | *(无)* | piper 语音模型；引擎为 `piper` 时必填 |
 | `announce.enabled` | `true` | 事件播报总开关 |
 | `announce.onTurnEnd` / `onApproval` / `onError` | `true` | 播报哪些事件 |
@@ -122,6 +123,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 - **模型可见 ⟺ 已记录** —— 模型只看到 speak 工具的规范值；每次朗读均可自会话日志重建。
 - **审批播报绝不阻塞** —— `approval/request` 监听器总是调用 `next()`。
 - **输出脱敏** —— 凭据与临时音频路径绝不上日志或展示面。
+- **仅播放实时朗读** —— 打开、切换或刷新会话时只记录当前语音序号而不播放；仅后续更大的序号会朗读。组件卸载会取消语音、释放麦克风并撤销缓存音频 URL。
 - **宿主兼容性** —— 持久语音事件依赖 DSH 的一项会话日志功能（可忽略的仅日志事件），该功能尚未出现在任何已发布的 DSH 版本中（包括 `0.1.0-rc.8`）；它目前存在于一个开发分支中，并正在提议合入上游。缺少该功能的宿主仍可运行插件，但语音事件的会话重载安全性会退化；只有在包含该功能的宿主上才应将插件视为重载安全。
 - **失败响亮** —— 非法引擎、越界数值、缺模型/端点的引擎配置在挂载时即报错。
 
@@ -138,7 +140,7 @@ dsh --profile web --dump-config | grep -A2 'id: talk'
 pnpm install        # node ^22.19 || >=24
 pnpm run typecheck  # tsc：src + tests，对照本地 harness checkout
 pnpm run typecheck:ci  # tsc：对照已发布的 0.1.0-rc.8 类型（无 paths）
-pnpm test           # vitest：45 个测试、7 个套件
+pnpm test           # vitest：93 个测试、12 个文件
 pnpm run build      # tsc 声明 + tsdown bundle（lib/）
 pnpm run verify:self-contained  # 依赖声明全部来自 registry
 pnpm run verify:artifacts       # 构建产物 ESM 面 + client ModuleLoader 握手

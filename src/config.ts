@@ -8,6 +8,16 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import {
+  DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+  MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+} from './client/browserVoice.ts'
+import { parseHotkey } from './client/present.ts'
+
+export {
+  DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+  MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+} from './client/browserVoice.ts'
 
 /** Speech-to-text engines. `auto` prefers a configured local engine, then Web Speech. */
 export type SttEngine = 'auto' | 'web' | 'funasr' | 'whisper'
@@ -43,7 +53,7 @@ export const MAX_AUDIO_CACHE_BYTES = 64 * 1024 * 1024
 export interface RecordConfig {
   /** Show the microphone button and allow recording (default true). */
   enabled?: boolean
-  /** Optional toggle hotkey such as "alt+r"; unset = click only. */
+  /** Optional exact chord: a bare key or alt/ctrl/shift/meta modifiers plus one base key; cmd aliases meta. */
   hotkey?: string | null
   /** Recording cap in seconds (default 60). */
   maxSeconds?: number
@@ -93,6 +103,8 @@ export interface TtsConfig {
   browser?: {
     /** Preferred voice name; unset = platform default. */
     voiceName?: string
+    /** Bounded first-utterance wait for the asynchronous voice list in ms (default 1500). */
+    voiceLoadTimeoutMs?: number
     /** SpeechSynthesis rate 0.1..10 (default 1). */
     rate?: number
     /** SpeechSynthesis pitch 0..2 (default 1). */
@@ -191,6 +203,8 @@ export interface ResolvedConfig {
   ttsFallbackToBrowser: boolean
   /** Preferred browser voice name, or null. */
   browserVoiceName: string | null
+  /** Bounded first-utterance wait for the asynchronous browser voice list. */
+  browserVoiceLoadTimeoutMs: number
   /** SpeechSynthesis rate. */
   browserRate: number
   /** SpeechSynthesis pitch. */
@@ -255,6 +269,7 @@ export const Config: z<Config> = z.object({
     fallbackToBrowser: z.boolean().default(true),
     browser: z.object({
       voiceName: z.string(),
+      voiceLoadTimeoutMs: z.number().min(100).max(MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS).default(DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS),
       rate: z.number().min(0.1).max(10).default(1),
       pitch: z.number().min(0).max(2).default(1),
     }),
@@ -341,6 +356,9 @@ export function resolveConfig(config: Config | undefined): ResolvedConfig {
   if (recordHotkey !== null && recordHotkey.length > 40) {
     throw new Error('dsh-talk: config.record.hotkey must be at most 40 characters')
   }
+  if (recordHotkey !== null && parseHotkey(recordHotkey) === null) {
+    throw new Error('dsh-talk: config.record.hotkey must be a bare key or an alt/ctrl/shift/meta chord with one base key')
+  }
   const recordMaxSeconds = numberOf(record.maxSeconds, DEFAULT_MAX_RECORD_SECONDS, 1, MAX_RECORD_SECONDS, 'record.maxSeconds')
   const recordAutoSubmit = booleanOf(record.autoSubmit, false, 'record.autoSubmit')
 
@@ -370,6 +388,13 @@ export function resolveConfig(config: Config | undefined): ResolvedConfig {
   const ttsRate = numberOf(tts.rate, 0, -50, 50, 'tts.rate')
   const ttsFallbackToBrowser = booleanOf(tts.fallbackToBrowser, true, 'tts.fallbackToBrowser')
   const browserVoiceName = nullableStringOf(tts.browser?.voiceName, 'tts.browser.voiceName')
+  const browserVoiceLoadTimeoutMs = numberOf(
+    tts.browser?.voiceLoadTimeoutMs,
+    DEFAULT_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+    100,
+    MAX_BROWSER_VOICE_LOAD_TIMEOUT_MS,
+    'tts.browser.voiceLoadTimeoutMs',
+  )
   const browserRate = numberOf(tts.browser?.rate, 1, 0.1, 10, 'tts.browser.rate')
   const browserPitch = numberOf(tts.browser?.pitch, 1, 0, 2, 'tts.browser.pitch')
   const edgeTtsCommand = stringOf(tts.edgeTts?.command, 'edge-tts', 'tts.edgeTts.command')
@@ -428,6 +453,7 @@ export function resolveConfig(config: Config | undefined): ResolvedConfig {
     ttsRate,
     ttsFallbackToBrowser,
     browserVoiceName,
+    browserVoiceLoadTimeoutMs,
     browserRate,
     browserPitch,
     edgeTtsCommand,

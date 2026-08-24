@@ -73,7 +73,7 @@ Todos los ajustes son campos `Config` de Schemastery (modificables desde cordis.
 | Clave | Por defecto | Significado |
 |---|---|---|
 | `record.enabled` | `true` | Mostrar el botón de micrófono del compositor |
-| `record.hotkey` | *(ninguna)* | Atajo opcional, p. ej. `"alt+r"` |
+| `record.hotkey` | *(ninguna)* | Acorde exacto opcional: tecla sola o modificadores `alt` / `ctrl` / `shift` / `meta` más una tecla base; `cmd` equivale a `meta` |
 | `record.maxSeconds` | `60` | Límite de grabación en segundos (1..600) |
 | `record.autoSubmit` | `false` | Enviar la transcripción como mensaje del usuario (false = rellenar el borrador) |
 | `stt.engine` | `auto` | `auto` / `web` / `funasr` / `whisper`; auto prefiere un motor local configurado, luego Web Speech |
@@ -85,6 +85,7 @@ Todos los ajustes son campos `Config` de Schemastery (modificables desde cordis.
 | `tts.engine` | `auto` | `auto` / `browser` / `edge-tts` / `piper`; auto prefiere piper, luego edge-tts, luego la voz del navegador |
 | `tts.rate` | `0` | Desplazamiento de velocidad en porcentaje (-50..50) para edge-tts/piper |
 | `tts.fallbackToBrowser` | `true` | Caer a la voz del navegador cuando falla un motor local |
+| `tts.browser.voiceLoadTimeoutMs` | `1500` | Espera acotada de la primera locución para que el navegador cargue su lista de voces asíncrona (100..15000 ms) |
 | `tts.piper.modelPath` | *(ninguna)* | Modelo de voz piper; obligatorio con el motor `piper` |
 | `announce.enabled` | `true` | Interruptor maestro de anuncios |
 | `announce.onTurnEnd` / `onApproval` / `onError` | `true` | Qué eventos se anuncian |
@@ -113,6 +114,7 @@ Todos los ajustes son campos `Config` de Schemastery (modificables desde cordis.
 - **Visible para el modelo ⟺ registrado** — el modelo solo ve el valor canónico de la herramienta speak; cada locución es reconstruible desde el registro de sesión.
 - **Los anuncios de aprobación nunca bloquean** — el listener de `approval/request` siempre llama a `next()`.
 - **Salida saneada** — credenciales y rutas temporales de audio nunca llegan a registros ni pantallas.
+- **Solo reproducción en vivo** — abrir, cambiar o refrescar una sesión registra su secuencia de voz actual sin reproducirla; solo se hablan secuencias posteriores. Al desmontar se cancela la voz, se libera el micrófono y se revocan las URL de audio en caché.
 - **Compatibilidad del host** — los eventos de voz duraderos dependen de una función del registro de sesión de DSH (eventos de log ignorables) que aún no está disponible en ninguna versión publicada de DSH, incluida `0.1.0-rc.8`; existe en un fork de desarrollo y se propone su incorporación upstream. Un host sin ella puede ejecutar el plugin, pero la seguridad de recarga de sesión para los eventos de voz se degrada; considera el plugin seguro ante recargas solo en un host que incluya la función.
 - **Fallo ruidoso** — motores inválidos, valores fuera de rango y motores sin su modelo/endpoint requerido fallan al montar.
 
@@ -129,7 +131,7 @@ Todos los ajustes son campos `Config` de Schemastery (modificables desde cordis.
 pnpm install        # node ^22.19 || >=24
 pnpm run typecheck  # tsc: src + tests contra el checkout local del harness
 pnpm run typecheck:ci  # tsc contra los tipos publicados 0.1.0-rc.8 (sin paths)
-pnpm test           # vitest: 45 tests, 7 suites
+pnpm test           # vitest: 93 pruebas, 12 archivos
 pnpm run build      # declaraciones tsc + bundles tsdown (lib/)
 pnpm run verify:self-contained  # las specs de dependencias resuelven desde el registry
 pnpm run verify:artifacts       # caras ESM construidas + handshake ModuleLoader del cliente
